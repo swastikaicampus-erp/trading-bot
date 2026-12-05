@@ -301,11 +301,12 @@ strategy = StrategyManager(
 )
 
 
-# Funding Rate Arbitrage Engine (Delta Neutral Carry)
+# Funding Rate Arbitrage Engine (Permanently Disabled)
 funding_strategy = FundingArbitrageManager(
     client=client,
     config={
-        "dry_run": DRY_RUN,
+        "enabled": False,
+        "dry_run": True,
         "capital": 100.0,
     },
 )
@@ -1185,8 +1186,11 @@ def funding_strategy_opportunities():
 
 @app.route("/funding-strategy/start", methods=["POST"])
 def funding_strategy_start():
-    funding_strategy.start()
-    return jsonify({"success": True, "data": funding_strategy.status()})
+    return jsonify({
+        "success": False,
+        "error": "Funding Arbitrage strategy is permanently disabled.",
+        "data": funding_strategy.status(),
+    }), 403
 
 
 @app.route("/funding-strategy/stop", methods=["POST"])
@@ -1202,8 +1206,6 @@ if __name__ == "__main__":
     if AUTO_START_STRATEGY:
         strategy.start()
         print(f"[startup] Strategy scanner auto-started over {len(strategy.symbols)} symbols")
-        funding_strategy.start()
-        print("[startup] Funding Arbitrage strategy auto-started")
 
     # If HEARTBEAT_ENABLED=true in .env, assume /heartbeat/setup was
     # already called once (or config never changes) and auto-start the
