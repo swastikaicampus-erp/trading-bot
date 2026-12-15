@@ -71,7 +71,7 @@ DEFAULT_CONFIG = {
     # At ADX 22, bot was entering ranging/sideways markets. ADX 25+ with rising
     # momentum ensures we only trade in genuine, strengthening trends.
     "adx_period": 14,
-    "adx_threshold": 22,  # [08-Nov-2026] Softened 25->22 to allow moderate trends,
+    "adx_threshold": 24,  # [15-Dec-2026] Raised 22->24 to filter choppy/sideways entries
     "require_adx_rising": False,   # [02-Nov-2026] Relaxed True->False: ADX>=25 already filters ranging markets; rising filter was blocking 8/15 symbols in scan_grid
 
     # microscopic EMA cross filter (0.05% separation ensures clear trend divergence on 5m)
@@ -143,12 +143,14 @@ DEFAULT_CONFIG = {
         "OILUSD", "GRAMUSD", "UNIUSD", "EDENUSD",
         # Added 23-Oct-2026: Illiquid stock synthetic tokens & toxic losers:
         "ORCLBUSD", "EWYBUSD", "KORUBUSD", "NMRUSD", "QNTUSD", "MSFTBUSD", "AMDBUSD",
+        # Added 15-Dec-2026: Weak/choppy live-mode underperformers:
+        "BERAUSD", "AAPLXUSD", "SOONUSD", "RUNEUSD",
     ],
 
     # minimum score threshold — [29-Oct-2026] raised 0.58→0.62
     # Higher bar = fewer but better quality setups. Caution: do NOT exceed 0.65
     # (Oct-24 report showed 0.68 caused zero trades — mathematical impossibility).
-    "min_score_threshold": 0.56,  # [11-Nov-2026] Raised 0.53->0.56 sweet spot for high-momentum setups
+    "min_score_threshold": 0.60,  # [15-Dec-2026] Raised 0.56->0.60 for higher-conviction live entries
 
     # portfolio-level limits — [29-Oct-2026] max_trades_per_day 4→3 (quality over quantity)
     # With higher filters (ADX 25, RSI 50, Vol 1.3x), fewer signals will qualify.
@@ -173,9 +175,9 @@ DEFAULT_CONFIG = {
     # post-exit cooldown (seconds) -- 1800s (30m) on 5m timeframe
     "post_exit_cooldown_sec": 900,  # [02-Nov-2026] Reduced 1800->900s (15 min) for 5m timeframe
 
-    # Break-Even Stop Loss (trigger 2.4% on 5m to give runners breathing room)
+    # Break-Even Stop Loss (trigger 1.3% on 5m so winning scalps don't turn into losses)
     "enable_breakeven_sl": True,
-    "breakeven_trigger_pct": 2.9,  # [08-Nov-2026] 2.4->2.9 give runners room,
+    "breakeven_trigger_pct": 1.3,  # [15-Dec-2026] 2.9->1.3 protect 5m scalp wins faster
 
     # Bid-Ask Spread Filter -- reject entries if spread exceeds max threshold (%)
     "enable_spread_filter": True,
@@ -185,7 +187,7 @@ DEFAULT_CONFIG = {
     # Final exit PnL was -$5.61 while partial TP was +$0.47 — runners were
     # giving back too much profit. 1.2% trailing keeps more profit locked in.
     "enable_trailing_sl": True,
-    "trailing_distance_pct": 1.7,  # [08-Nov-2026] 1.2->1.7 looser trailing,
+    "trailing_distance_pct": 1.1,  # [15-Dec-2026] 1.7->1.1 tighter profit lock on runners
     "trailing_step_pct": 0.2,
 
     # Multi-Timeframe (1-Hour) Trend Confirmation
@@ -198,9 +200,9 @@ DEFAULT_CONFIG = {
     "btc_dump_threshold_pct": 1.0,
     "btc_symbol": "BTCUSD",
 
-    # 2. Partial Take-Profit (60% exit at +2.0% profit, 40% runner continues)
+    # 2. Partial Take-Profit (50% exit at +1.2% profit, 50% runner continues)
     "enable_partial_tp": True,
-    "partial_tp_trigger_pct": 2.0,
+    "partial_tp_trigger_pct": 1.2,  # [15-Dec-2026] 2.0->1.2 lock 5m scalp profits sooner
     "partial_tp_ratio": 0.50,  # [08-Nov-2026] 50% TP, 50% runner,
 
     # 3. VWAP Upper Band Overbought Filter (+1.5 StdDev)
@@ -217,6 +219,7 @@ DEFAULT_CONFIG = {
     "max_funding_rate_pct": 0.05,  # +0.05% max funding rate for long entries
 
     "dry_run_max_hold_sec": 9000,  # [08-Nov-2026] Extended to 2.5h (9000s)
+    "live_max_hold_sec": 9000,     # [15-Dec-2026] 2.5h max hold in live mode too
 
     "dry_run": True,
 }
@@ -237,7 +240,7 @@ EDITABLE_CONFIG_KEYS = [
     "max_daily_trades_per_symbol", "max_daily_losses_per_symbol",
     "max_daily_loss", "max_daily_loss_pct", "max_single_trade_loss_pct", "recovered_max_hold_sec",
     "scan_interval_sec", "monitor_interval_sec",
-    "failed_retry_cooldown_sec", "post_exit_cooldown_sec", "dry_run_max_hold_sec",
+    "failed_retry_cooldown_sec", "post_exit_cooldown_sec", "dry_run_max_hold_sec", "live_max_hold_sec",
     "enable_breakeven_sl", "breakeven_trigger_pct",
     "enable_trailing_sl", "trailing_distance_pct", "trailing_step_pct",
     "require_htf_trend", "htf_ema_fast", "htf_ema_slow",
@@ -2452,6 +2455,62 @@ class StrategyManager:
                         return
                 self._close_trade(symbol, trade, exit_price, "recovered max_hold")
                 return
+
+        # Live max-hold exit (mirrors dry_run_max_hold_sec so trades don't drift 3-4+ hours into reversals)
+        live_max_hold = self.config.get("live_max_hold_sec", 9000)
+        entry_ts = trade.get("entry_ts") or 0
+        if (
+            not self.config.get("dry_run", True)
+            and live_max_hold
+            and entry_ts
+            and (time.time() - entry_ts) >= live_max_hold
+            and self.place_order_fn is not None
+        ):
+            candles = self.feed.get_candles(symbol, limit=3)
+            exit_price = candles[-1]["close"] if candles else trade["entry_price"]
+            close_side = "sell" if trade.get("direction") == "long" else "buy"
+            close_body = {
+                "product_id": trade["product_id"],
+                "size": max(abs(int(trade.get("qty", 1))), 1),
+                "side": close_side,
+                "order_type": "market_order",
+                "reduce_only": True,
+            }
+            logger.warning(
+                "LIVE position %s hit max hold (%ds) — closing at market (~%.6f)",
+                symbol, live_max_hold, exit_price,
+            )
+            try:
+                close_result = self.place_order_fn(close_body)
+                if isinstance(close_result, dict) and close_result.get("error"):
+                    logger.error(
+                        "LIVE max_hold close order FAILED for %s: %s — will retry",
+                        symbol, close_result["error"],
+                    )
+                    return
+                fill = close_result.get("average_fill_price") if isinstance(close_result, dict) else None
+                if fill:
+                    try:
+                        exit_price = float(fill)
+                    except (TypeError, ValueError):
+                        pass
+                # Best-effort cleanup of remaining bracket SL/TP orders on exchange
+                if self.signed_request_fn is not None:
+                    sl_id, tp_id = self._fetch_open_stop_order_ids(trade["product_id"])
+                    for oid in (sl_id, tp_id):
+                        if oid:
+                            try:
+                                self.signed_request_fn(
+                                    "DELETE", "/v2/orders",
+                                    body={"id": oid, "product_id": trade["product_id"]},
+                                )
+                            except Exception:
+                                pass
+            except Exception as e:
+                logger.error("LIVE max_hold close EXCEPTION for %s: %s", symbol, e)
+                return
+            self._close_trade(symbol, trade, exit_price, "live max_hold")
+            return
 
         try:
             position = self.client.get_position(trade["product_id"])
