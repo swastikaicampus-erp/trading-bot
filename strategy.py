@@ -79,7 +79,7 @@ DEFAULT_CONFIG = {
 
     # EMA cross lookback window (candles) — 3 candles on 5m = 15 minute window, no confirmation deadlock
     "cross_lookback_candles": 3,
-    "require_cross_confirmation": False,
+    "require_cross_confirmation": True,   # [20-Dec-2026] Require closed-candle confirmation on 15m to cut fakeouts
 
     # volume filter — [29-Oct-2026] raised 1.15→1.30 (30% above average)
     # 15% threshold was too permissive. 30% above average confirms genuine
@@ -673,7 +673,9 @@ def compute_diagnostics(symbol, candles, config):
     lookback = config["volume_lookback"]
     recent_vols = [v for v in volumes[-(lookback + 1):-1] if v]
     avg_vol = (sum(recent_vols) / len(recent_vols)) if recent_vols else 0
-    volume_ratio = (volumes[-1] / avg_vol) if avg_vol else 1.0
+    # Use max(current forming bar, last completed bar) so a brand-new 15m bar starting at 0 volume doesn't block valid setups
+    eff_vol = max(volumes[-1], volumes[-2]) if len(volumes) >= 2 else volumes[-1]
+    volume_ratio = (eff_vol / avg_vol) if avg_vol else 1.0
     volume_ok = (not recent_vols) or volume_ratio >= config["volume_multiplier"]
 
     htf_long_ok, htf_short_ok = True, True

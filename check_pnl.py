@@ -378,8 +378,8 @@ def analyze_trades():
     print(f"\n{sep}")
     print(f"  FULL TRADE HISTORY  (chronological, all {total_completed} completed trades)")
     print(sep)
-    print(f"  {'#':>4}  {'Symbol':<12} {'Dir':<5} {'Entry Time (UTC)':<20} {'Hold':<10} {'PnL':>9}  {'Result':<8}  {'Cum PnL':>9}")
-    print(f"  {'-'*4}  {'-'*12} {'-'*5} {'-'*20} {'-'*10} {'-'*9}  {'-'*8}  {'-'*9}")
+    print(f"  {'#':>4}  {'Symbol':<13} {'Dir':<8} {'Entry (IST)':<13} {'Exit (IST)':<13} {'Hold':<10} {'PnL':>9}  {'Result':<8}  {'Cum PnL':>9}")
+    print(f"  {'-'*4}  {'-'*13} {'-'*8} {'-'*13} {'-'*13} {'-'*10} {'-'*9}  {'-'*8}  {'-'*9}")
 
     # Sort completed trades by entry_time
     def _entry_sort_key(ct):
@@ -395,23 +395,33 @@ def analyze_trades():
         sym      = ct.get("symbol", "?")
         dirn     = (ct.get("direction") or "?")[:5].upper()
         et_raw   = ct.get("entry_time") or ""
+        xt_raw   = ct.get("exit_time") or ""
         hold     = _fmt_duration(ct.get("hold_sec"))
         pnl_val  = ct.get("pnl", 0.0)
         cumulative_pnl += pnl_val
         result   = "✅ WIN" if pnl_val > 0 else ("❌ LOSS" if pnl_val < 0 else "➖ EVEN")
         dry_tag  = "[D]" if ct.get("dry_run") else "[L]"
 
-        # Format entry time — keep only date + HH:MM
-        try:
-            et_dt = datetime.fromisoformat(et_raw.replace("Z", "+00:00"))
-            et_str = et_dt.strftime("%d-%b %H:%M")
-        except Exception:
-            et_str = et_raw[:16] if et_raw else "N/A"
+        # Format entry & exit times in IST (UTC+5:30) for easy chart lookup
+        ist_offset = timedelta(hours=5, minutes=30)
+        def _fmt_ist(raw_ts):
+            if not raw_ts:
+                return "N/A"
+            try:
+                dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return (dt.astimezone(timezone.utc) + ist_offset).strftime("%d-%b %H:%M")
+            except Exception:
+                return raw_ts[:16]
+
+        et_str = _fmt_ist(et_raw)
+        xt_str = _fmt_ist(xt_raw)
 
         has_ptp = ct.get("partial_tp_count", 0) > 0
         ptp_tag = " +PTP" if has_ptp else "     "
         print(
-            f"  {i:>4}  {sym:<12} {dry_tag}{dirn:<4} {et_str:<20} {hold:<10} "
+            f"  {i:>4}  {sym:<13} {dry_tag}{dirn:<5} {et_str:<13} {xt_str:<13} {hold:<10} "
             f"${pnl_val:>8.4f}  {result:<8}  ${cumulative_pnl:>8.4f}{ptp_tag}"
         )
 
