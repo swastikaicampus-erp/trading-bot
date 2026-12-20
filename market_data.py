@@ -24,7 +24,7 @@ if "india.delta.exchange" in WS_URL:
 
 # Channel names for the new public WS endpoint
 WS_TICKER_CHANNEL = "ticker"                    # was "v2/ticker" on legacy endpoint
-RESOLUTION          = os.getenv("CANDLE_RESOLUTION", "5m")   # candle timeframe (switched to 5m for higher win rate & less noise)
+RESOLUTION          = os.getenv("CANDLE_RESOLUTION", "15m")  # [20-Dec-2026] 5m->15m to cut market noise & fee drag
 WS_CANDLE_CHANNEL = f"candlestick_{RESOLUTION}"
 
 BACKFILL_CANDLES    = 200    # past candles to preload per symbol

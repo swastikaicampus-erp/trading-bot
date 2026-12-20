@@ -105,11 +105,13 @@ DEFAULT_CONFIG = {
     "use_atr_stops": True,
     "atr_period": 14,
     "atr_sl_mult": 1.5,   # 1.5x ATR SL — unchanged, gives breathing room
+    "min_sl_pct": 1.2,    # [20-Dec-2026] Minimum 1.2% SL floor so low-ATR periods never place 0.2% stops
     # [29-Oct-2026] TP multiplier raised 2.8→4.0:
     # CORE FIX — realized RR was ~1.03:1 (breakeven needs 49% win rate).
     # At 39% win rate, we need minimum 2.5:1 RR to be profitable.
     # 4.0/1.5 = 2.67:1 theoretical RR. At 42%+ win rate → positive expectancy.
     "atr_tp_mult": 4.0,
+    "min_tp_pct": 3.5,    # [20-Dec-2026] Minimum 3.5% TP floor so fees (~0.12% RT) stay negligible
 
     # fees (Delta India taker ~0.05% each side -> ~0.10% round trip)
     "fee_rate_round_trip": 0.0010,
@@ -221,8 +223,8 @@ DEFAULT_CONFIG = {
     "enable_funding_filter": True,
     "max_funding_rate_pct": 0.05,  # +0.05% max funding rate for long entries
 
-    "dry_run_max_hold_sec": 9000,  # [08-Nov-2026] Extended to 2.5h (9000s)
-    "live_max_hold_sec": 9000,     # [15-Dec-2026] 2.5h max hold in live mode too
+    "dry_run_max_hold_sec": 14400,  # [20-Dec-2026] Extended 2.5h->4h for 15m timeframe
+    "live_max_hold_sec": 14400,     # [20-Dec-2026] 4h max hold in live mode for 15m timeframe
 
     "dry_run": True,
 }
@@ -235,7 +237,7 @@ EDITABLE_CONFIG_KEYS = [
     "volume_lookback", "volume_multiplier",
     "vwap_filter", "capital", "dry_run_capital", "risk_pct",
     "stop_loss_pct", "target_pct",
-    "use_atr_stops", "atr_period", "atr_sl_mult", "atr_tp_mult",
+    "use_atr_stops", "atr_period", "atr_sl_mult", "atr_tp_mult", "min_sl_pct", "min_tp_pct",
     "max_leverage", "fee_rate_round_trip",
     "allow_long", "allow_short", "symbol_blacklist",
     "min_score_threshold",
@@ -1466,18 +1468,22 @@ class StrategyManager:
         ).lower()
         return status in ("rejected", "cancelled", "canceled", "failed", "expired")
 
-    # ADDED: compute SL/TP either from ATR or the fixed-% fallback
+    # ADDED: compute SL/TP either from ATR (with min-% floor) or the fixed-% fallback
     def _compute_sl_tp(self, symbol, direction, entry_price, atr_val):
         use_atr = self.config.get("use_atr_stops", False) and atr_val
         if use_atr:
             sl_mult = self.config.get("atr_sl_mult", 1.5)
             tp_mult = self.config.get("atr_tp_mult", 3.0)
+            min_sl_pct = float(self.config.get("min_sl_pct", 1.2) or 0.0)
+            min_tp_pct = float(self.config.get("min_tp_pct", 3.5) or 0.0)
+            sl_dist = max(atr_val * sl_mult, entry_price * (min_sl_pct / 100.0))
+            tp_dist = max(atr_val * tp_mult, entry_price * (min_tp_pct / 100.0))
             if direction == "long":
-                sl_price = self._rt(symbol, entry_price - atr_val * sl_mult)
-                tp_price = self._rt(symbol, entry_price + atr_val * tp_mult)
+                sl_price = self._rt(symbol, entry_price - sl_dist)
+                tp_price = self._rt(symbol, entry_price + tp_dist)
             else:
-                sl_price = self._rt(symbol, entry_price + atr_val * sl_mult)
-                tp_price = self._rt(symbol, entry_price - atr_val * tp_mult)
+                sl_price = self._rt(symbol, entry_price + sl_dist)
+                tp_price = self._rt(symbol, entry_price - tp_dist)
             return sl_price, tp_price
 
         if direction == "long":
