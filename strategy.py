@@ -145,6 +145,9 @@ DEFAULT_CONFIG = {
         "ORCLBUSD", "EWYBUSD", "KORUBUSD", "NMRUSD", "QNTUSD", "MSFTBUSD", "AMDBUSD",
         # Added 15-Dec-2026: Weak/choppy live-mode underperformers:
         "BERAUSD", "AAPLXUSD", "SOONUSD", "RUNEUSD",
+        # Added 20-Dec-2026: AVAXUSD (-$2.54, 26.7% win) + zero-volume/illiquid pairs:
+        "AVAXUSD", "ENJUSD", "MANTAUSD", "AIOTUSD", "GRIFFAINUSD",
+        "LIGHTUSD", "COOKIEUSD", "TNSRUSD", "PROVEUSD",
     ],
 
     # minimum score threshold — [29-Oct-2026] raised 0.58→0.62
